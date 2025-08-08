@@ -1,0 +1,6 @@
+{
+  "name": "AirKoncept Material Extraction",
+  "description": "An AI-powered system that automatically extracts HVAC equipment and material lists from mechanical PDF drawings, reducing manual processing time from hours to minutes.",
+  "requestFramePermissions": [],
+  "prompt": ""
+}
