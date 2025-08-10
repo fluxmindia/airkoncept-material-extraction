@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { MaterialItem, PdfPage, VerificationStatus } from '../types';
+import { Item, PdfPage, VerificationStatus, Scorecard } from '../types';
 import { generateExcel } from '../services/excelService';
 import { generatePdf } from '../services/pdfExportService';
 import { verifyEquipmentData, verifyMaterialData } from '../services/geminiService';
@@ -7,9 +7,10 @@ import { DownloadIcon, RestartIcon, AlertTriangleIcon, ShieldCheckIcon, CircleIc
 import VerificationPanel from './VerificationPanel';
 
 interface ResultsViewProps {
-  items: MaterialItem[];
+  items: Item[];
   pages: PdfPage[];
   fileName: string;
+  scorecard: Scorecard;
   onReset: () => void;
 }
 
@@ -84,11 +85,11 @@ const StatusIcon = ({ status, notes }: { status: VerificationStatus, notes?: str
     );
 };
 
-const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onReset }) => {
-  const [localItems, setLocalItems] = useState<MaterialItem[]>([]);
+const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, scorecard, onReset }) => {
+  const [localItems, setLocalItems] = useState<Item[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [editFormData, setEditFormData] = useState<Partial<MaterialItem>>({});
+  const [editFormData, setEditFormData] = useState<Partial<Item>>({});
 
   const [isVerifying, setIsVerifying] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
@@ -111,10 +112,10 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
   const filteredItems = useMemo(() => {
     return localItems.filter(item => {
       const searchText = filters.text.toLowerCase();
-      if (filters.text && !`${item.item} ${item.designation ?? ''} ${item.brand ?? ''} ${item.modelNumber ?? ''} ${item.notes ?? ''}`.toLowerCase().includes(searchText)) {
+      if (filters.text && !`${item.item} ${item.designation ?? ''} ${item.marca_especificada ?? ''} ${item.notes ?? ''}`.toLowerCase().includes(searchText)) {
         return false;
       }
-      if (filters.category !== 'all' && item.category !== filters.category) {
+      if (filters.category !== 'all' && item.categoria !== filters.category) {
         return false;
       }
       if (filters.sourcePage !== 'all' && item.sourcePage !== parseInt(filters.sourcePage)) {
@@ -151,7 +152,7 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
   };
 
   const handleDownloadPdf = async () => {
-    const materialItems = selectedItems.filter(item => item.category === 'Material');
+    const materialItems = selectedItems.filter(item => item.categoria === 'Material');
     if (materialItems.length === 0) {
       alert("No materials selected for PDF export. This export is for materials only.");
       return;
@@ -182,9 +183,9 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
         }
         
         let result;
-        if(item.category === 'Equipment') {
+        if(item.categoria === 'Equipment') {
             result = await verifyEquipmentData(item, sourcePage);
-        } else if (item.category === 'Material') {
+        } else if (item.categoria === 'Material') {
             result = await verifyMaterialData(item, sourcePage);
         } else {
             result = { isVerified: true, notes: 'N/A for this category.' };
@@ -202,13 +203,13 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
     setIsVerifying(false);
   };
   
-  const handleRowClick = (item: MaterialItem) => {
+  const handleRowClick = (item: Item) => {
     if (editingItemId !== item.id) {
         setSelectedItemId(item.id);
     }
   };
 
-  const handleEditClick = (e: React.MouseEvent, item: MaterialItem) => {
+  const handleEditClick = (e: React.MouseEvent, item: Item) => {
     e.stopPropagation();
     setEditingItemId(item.id);
     setEditFormData(item);
@@ -229,14 +230,15 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
 
   const handleEditFormChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
-    setEditFormData(prev => ({...prev, [name]: name === 'quantity' ? (value === 'bulk' ? 'bulk' : Number(value)) : value}));
+    setEditFormData(prev => ({...prev, [name]: name === 'quantidade' ? (value === 'bulk' ? 'bulk' : Number(value) || 0) : value}));
   }
 
   const selectedPageNumber = selectedItemId !== null ? localItems.find(i => i.id === selectedItemId)?.sourcePage : null;
+  const selectedItem = selectedItemId !== null ? localItems.find(i => i.id === selectedItemId) : null;
   const selectedPage = selectedPageNumber !== null ? pages.find(p => p.pageNumber === selectedPageNumber) : null;
   
   const uniquePages = [...new Set(localItems.map(i => i.sourcePage))].sort((a,b) => a - b);
-  const uniqueCategories = [...new Set(localItems.map(i => i.category))];
+  const uniqueCategories = [...new Set(localItems.map(i => i.categoria))];
 
   const allFilteredItemsSelected = useMemo(() => {
     if (filteredItems.length === 0) return false;
@@ -244,8 +246,32 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
   }, [filteredItems]);
 
 
+  const exportDisabled = scorecard.crit_recall < 1.0 || scorecard.critics_conf_mean < 0.95;
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 w-full flex flex-col flex-grow">
+      <div className="grid grid-cols-5 gap-4 mb-4 p-4 bg-gray-100 rounded-lg border">
+        <div className="text-center">
+          <div className="text-xs text-gray-500">Precision</div>
+          <div className="text-2xl font-bold text-[var(--color-brand-dark)]">{(scorecard.precision * 100).toFixed(0)}%</div>
+        </div>
+        <div className="text-center">
+          <div className="text-xs text-gray-500">Recall</div>
+          <div className="text-2xl font-bold text-[var(--color-brand-dark)]">{(scorecard.recall * 100).toFixed(0)}%</div>
+        </div>
+        <div className="text-center">
+          <div className="text-xs text-gray-500">F1-Score</div>
+          <div className="text-2xl font-bold text-[var(--color-brand-dark)]">{(scorecard.f1 * 100).toFixed(0)}%</div>
+        </div>
+        <div className="text-center">
+          <div className="text-xs text-gray-500">Critical Recall</div>
+          <div className={`text-2xl font-bold ${scorecard.crit_recall < 1 ? 'text-red-500' : 'text-green-500'}`}>{(scorecard.crit_recall * 100).toFixed(0)}%</div>
+        </div>
+        <div className="text-center">
+          <div className="text-xs text-gray-500">Critics Conf. Mean</div>
+          <div className={`text-2xl font-bold ${scorecard.critics_conf_mean < 0.95 ? 'text-red-500' : 'text-green-500'}`}>{(scorecard.critics_conf_mean * 100).toFixed(0)}%</div>
+        </div>
+      </div>
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6">
         <div>
             <h2 className="text-2xl font-bold text-[var(--color-brand-dark)]">Extraction Complete</h2>
@@ -264,11 +290,11 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
                   <ShieldCheckIcon className="w-5 h-5 mr-2" />
                   {isVerifying ? 'Validating...' : 'Validate All Items'}
               </button>
-              <button onClick={handleDownloadPdf} disabled={isGeneratingPdf} className="flex items-center bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+              <button onClick={handleDownloadPdf} disabled={isGeneratingPdf || exportDisabled} className="flex items-center bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title={exportDisabled ? scorecard.alerts.join(', ') : ''}>
                 <DocumentTextIcon className="w-5 h-5 mr-2" />
                 {isGeneratingPdf ? 'Generating PDF...' : 'Material PDF'}
               </button>
-              <button onClick={handleDownloadExcel} className="flex items-center bg-[var(--color-brand-orange)] text-white font-semibold py-2 px-4 rounded-lg hover:opacity-90 transition-opacity">
+              <button onClick={handleDownloadExcel} disabled={exportDisabled} className="flex items-center bg-[var(--color-brand-orange)] text-white font-semibold py-2 px-4 rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed" title={exportDisabled ? scorecard.alerts.join(', ') : ''}>
                 <DownloadIcon className="w-5 h-5 mr-2" />
                 Download Excel
               </button>
@@ -340,11 +366,10 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
                                   {editingItemId === item.id ? (
                                     <div className="space-y-1">
                                       <input type="text" placeholder="Item Name" name="item" value={editFormData.item || ''} onChange={handleEditFormChange} className="bg-white p-1 border rounded w-full shadow-sm text-sm font-normal"/>
-                                      {item.category === 'Equipment' && (
+                                      {item.categoria === 'Equipment' && (
                                           <>
                                           <input type="text" placeholder="Designation" name="designation" value={editFormData.designation || ''} onChange={handleEditFormChange} className="bg-white p-1 border rounded w-full shadow-sm text-sm font-normal"/>
-                                          <input type="text" placeholder="Brand" name="brand" value={editFormData.brand || ''} onChange={handleEditFormChange} className="bg-white p-1 border rounded w-full shadow-sm text-sm font-normal"/>
-                                          <input type="text" placeholder="Model #" name="modelNumber" value={editFormData.modelNumber || ''} onChange={handleEditFormChange} className="bg-white p-1 border rounded w-full shadow-sm text-sm font-normal"/>
+                                          <input type="text" placeholder="Brand" name="marca_especificada" value={editFormData.marca_especificada || ''} onChange={handleEditFormChange} className="bg-white p-1 border rounded w-full shadow-sm text-sm font-normal"/>
                                           </>
                                       )}
                                     </div>
@@ -352,9 +377,8 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
                                     <>
                                       <div>{item.designation || item.item}</div>
                                       <div className="text-xs text-gray-500 font-normal space-x-2 flex items-center">
-                                          <span>{item.category}</span>
-                                          {item.brand && (<><span>&bull;</span><span>{item.brand}</span></>)}
-                                          {item.modelNumber && (<><span>&bull;</span><span>{item.modelNumber}</span></>)}
+                                          <span>{item.categoria}</span>
+                                          {item.marca_especificada && (<><span>&bull;</span><span>{item.marca_especificada}</span></>)}
                                       </div>
                                     </>
                                   )}
@@ -369,11 +393,11 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
                                 <td className="px-4 py-4 text-center font-medium">
                                   {editingItemId === item.id ? (
                                     <div className="flex items-center space-x-1">
-                                      <input type="text" name="quantity" value={editFormData.quantity} onChange={handleEditFormChange} className="bg-white p-1 border rounded w-16 shadow-sm"/>
-                                      <input type="text" name="unit" value={editFormData.unit} onChange={handleEditFormChange} className="bg-white p-1 border rounded w-16 shadow-sm"/>
+                                      <input type="text" name="quantidade" value={editFormData.quantidade?.toString()} onChange={handleEditFormChange} className="bg-white p-1 border rounded w-16 shadow-sm"/>
+                                      <input type="text" name="unidade" value={editFormData.unidade} onChange={handleEditFormChange} className="bg-white p-1 border rounded w-16 shadow-sm"/>
                                     </div>
                                   ) : (
-                                    `${item.quantity} ${item.unit}`
+                                    `${item.quantidade} ${item.unidade}`
                                   )}
                                 </td>
                                 <td className="px-4 py-4 text-center font-semibold text-[var(--color-brand-blue)]">{item.sourcePage}</td>
@@ -395,7 +419,7 @@ const ResultsView: React.FC<ResultsViewProps> = ({ items, pages, fileName, onRes
                 </div>
 
                 <div className="lg:col-span-1 min-h-[400px] lg:min-h-0 hidden lg:block">
-                  <VerificationPanel page={selectedPage || null} />
+                  <VerificationPanel page={selectedPage || null} item={selectedItem || null} highlights={selectedItem?.origem.filter(o => o.bbox).map(o => ({ bbox: o.bbox! }))} />
                 </div>
             </div>
         </div>
