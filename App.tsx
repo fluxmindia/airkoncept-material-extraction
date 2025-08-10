@@ -1,12 +1,16 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import { AppState, MaterialItem, PdfPage } from './types';
+import { AppState, Item, PdfPage } from './types';
+import { v4 as uuidv4 } from 'uuid';
 import FileUpload from './components/FileUpload';
 import PageSelectionView from './components/PageSelectionView';
 import ProcessingView from './components/ProcessingView';
 import ResultsView from './components/ResultsView';
 import { AlertTriangleIcon } from './components/icons';
 import { processPdf } from './services/pdfService';
-import { extractEquipmentFromPages, extractBulkMaterials, classifyPages } from './services/geminiService';
+import { extractEquipmentFromPages, extractBulkMaterials, classifyPages5 } from './services/geminiService';
+import { normalizeItems } from './src/lib/normalize';
+import { ruleCheck } from './src/lib/rules';
+import { computeScorecard } from './src/lib/metrics';
 
 const App: React.FC = () => {
   const [appState, setAppState] = useState<AppState>({ status: 'idle' });
@@ -28,8 +32,8 @@ const App: React.FC = () => {
     return mechanicalPageIndexes;
   };
 
-  const deduplicateAndCleanItems = (items: Omit<MaterialItem, 'id' | 'isSelected'>[]): MaterialItem[] => {
-    const uniqueItems = new Map<string, Omit<MaterialItem, 'id' | 'isSelected'>>();
+  const deduplicateAndCleanItems = (items: any[]): Item[] => {
+    const uniqueItems = new Map<string, any>();
     
     for (const item of items) {
         const key = item.designation ? `${item.designation}-${item.sourcePage}` : `${item.item}-${item.sourcePage}`;
@@ -39,8 +43,14 @@ const App: React.FC = () => {
     }
     return Array.from(uniqueItems.values()).map((item, index) => ({
       ...item,
-      id: `${Date.now()}-${index}`, // Simple unique ID
-      isSelected: true, // Default to selected
+      id: uuidv4(),
+      isSelected: true,
+      origem: [],
+      categoria: item.category || 'Material',
+      descricao: item.item || '',
+      quantidade: item.quantity || 0,
+      unidade: item.unit || '',
+      verificationStatus: 'unverified',
     }));
   };
 
@@ -51,7 +61,7 @@ const App: React.FC = () => {
         setAppState(prev => ({ ...prev, status: 'processing', progress: progress * 0.5, message: 'Reading PDF...' }));
       });
       
-      setAppState({ status: 'classifying', pages: allPages, progress: 0, message: 'Classifying pages...' });
+      setAppState({ status: 'classifying', pages: allPages, progress: 0, message: 'Classifying pages...', fileName: file.name });
 
     } catch (error) {
       console.error(error);
@@ -63,11 +73,19 @@ const App: React.FC = () => {
   useEffect(() => {
     if (appState.status === 'classifying') {
       const runClassification = async () => {
-        const classifiedPages = await classifyPages(appState.pages, (progress) => {
+        const classifications = await classifyPages5(appState.pages, (progress) => {
           setAppState(prev => {
             if (prev.status !== 'classifying') return prev;
             return {...prev, progress};
           });
+        });
+
+        const classifiedPages = appState.pages.map((page, index) => {
+            const classification = classifications.find(c => c.pageIndex === index);
+            return {
+                ...page,
+                pageType: classification?.class || 'Other'
+            };
         });
         
         const mechanicalPageIndexes = identifyMechanicalPages(classifiedPages);
@@ -76,7 +94,7 @@ const App: React.FC = () => {
             status: 'page-selection',
             pages: classifiedPages,
             selectedPageIndexes: mechanicalPageIndexes,
-            fileName: 'document.pdf' // Placeholder, consider passing from previous state
+            fileName: (appState as any).fileName
         });
       };
       runClassification();
@@ -99,12 +117,18 @@ const App: React.FC = () => {
         ]);
 
         const combinedItems = [...equipmentResults.flat(), ...materialResults.flat()];
-        const finalItems = deduplicateAndCleanItems(combinedItems);
+        const rawItems = deduplicateAndCleanItems(combinedItems);
         
+        // PR-1 Hooks
+        const run_id = uuidv4();
+        const items1 = normalizeItems(rawItems);
+        const { items2, alerts } = ruleCheck(items1, pagesToAnalyze);
+        const scorecard = computeScorecard(items2, alerts);
+
         // Sort by category then by item name
-        finalItems.sort((a, b) => {
-            if (a.category < b.category) return -1;
-            if (a.category > b.category) return 1;
+        items2.sort((a, b) => {
+            if (a.categoria < b.categoria) return -1;
+            if (a.categoria > b.categoria) return 1;
             const itemA = a.designation || a.item;
             const itemB = b.designation || b.item;
             if (itemA < itemB) return -1;
@@ -116,7 +140,7 @@ const App: React.FC = () => {
 
         setAppState({ 
             status: 'results', 
-            items: finalItems,
+            items: items2,
             pages: allPagesFromOriginalState,
             fileName: fileName
         });
@@ -150,7 +174,7 @@ const App: React.FC = () => {
       case 'classifying':
         return <ProcessingView progress={appState.progress} message={appState.message} />;
       case 'results':
-        return <ResultsView items={appState.items} pages={appState.pages} fileName={appState.fileName} onReset={handleReset} />;
+        return <ResultsView items={appState.items} pages={appState.pages} fileName={appState.fileName} scorecard={(appState as any).scorecard} onReset={handleReset} />;
       case 'error':
         return (
             <div className="text-center p-8 sm:p-12 flex flex-col items-center">
